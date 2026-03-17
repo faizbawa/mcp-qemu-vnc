@@ -1,0 +1,53 @@
+[project]
+name = "mcp-qemu-vnc"
+version = "0.1.0"
+description = "MCP server for QEMU VM management via QMP, VNC, and Guest Agent. Provides AI agents with screenshot capture, keyboard/mouse input, device hotplug, snapshots, serial console, in-guest command execution, and OS-aware diagnostics for QEMU/KVM virtual machines."
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.10"
+dependencies = [
+    "fastmcp>=3.0,<4",
+    "qemu.qmp>=0.0.3",
+    "asyncvnc2>=2.0.0",
+    "Pillow>=12.0",
+    "numpy>=1.26",
+    "click>=8.0",
+    "loguru>=0.7",
+]
+
+[project.optional-dependencies]
+ocr = ["pytesseract>=0.3"]
+
+[[project.authors]]
+name = "Mohammadfaiz Bawa"
+
+[project.urls]
+Homepage = "https://github.com/faizbawa/mcp-qemu-vnc"
+Repository = "https://github.com/faizbawa/mcp-qemu-vnc"
+Issues = "https://github.com/faizbawa/mcp-qemu-vnc/issues"
+
+[project.scripts]
+mcp-qemu-vnc = "mcp_qemu_vnc:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.0",
+    "pytest-asyncio>=1.0",
+    "pytest-cov>=7.0",
+    "pytest-mock>=3.15",
+]
+
+[tool.uv]
+package = true
+
+[tool.ruff]
+line-length = 120
+indent-width = 4
+
+lint.select = ["E", "F", "B", "W", "I", "N", "UP", "S", "BLE", "C4", "EM", "ISC"]
+lint.ignore = ["EM102"]
+lint.fixable = ["ALL"]
+lint.per-file-ignores."tests/**/*.py" = ["S101", "S106", "S108"]
+
+format.quote-style = "single"
+format.indent-style = "space"
