@@ -16,6 +16,7 @@ Works with any guest OS -- Linux (Ubuntu, Fedora, RHEL, etc.), Windows, FreeBSD 
 - **Crash detection** -- combined QGA + QMP health checks
 - **Serial console** -- read boot logs, send commands to Linux guests
 - **VNC-only mode** -- works as a generic VNC MCP without QEMU
+- **QMP-only mode** -- VM control without VNC (screendump + QMP mouse input still work)
 - **Multi-session** -- connect to multiple VMs simultaneously
 - **Pure Python** -- runs on aarch64 and x86_64, install via `uvx`
 
@@ -23,10 +24,10 @@ Works with any guest OS -- Linux (Ubuntu, Fedora, RHEL, etc.), Windows, FreeBSD 
 
 ```bash
 # Using uvx (recommended)
-uvx mcp-qemu-vnc
+uvx --from git+https://github.com/faizbawa/mcp-qemu-vnc.git mcp-qemu-vnc
 
 # Using pip
-pip install mcp-qemu-vnc
+pip install git+https://github.com/faizbawa/mcp-qemu-vnc.git
 ```
 
 ## Configuration
@@ -38,50 +39,97 @@ Add to your MCP client config (Cursor, Claude Desktop, etc.):
   "mcpServers": {
     "qemu-vnc": {
       "command": "uvx",
-      "args": ["mcp-qemu-vnc"]
+      "args": [
+        "--from", "git+https://github.com/faizbawa/mcp-qemu-vnc.git",
+        "mcp-qemu-vnc"
+      ]
     }
   }
 }
 ```
 
-No environment variables needed -- all connection details are passed per-call via `vm_connect`.
+No environment variables needed -- all connection details are passed per-call via the `vm_connect` tool.
+
+### CLI Options
+
+The server supports multiple transports:
+
+```bash
+mcp-qemu-vnc                                    # default: stdio
+mcp-qemu-vnc --transport sse --port 9800         # SSE (HTTP)
+mcp-qemu-vnc --transport streamable-http         # Streamable HTTP
+mcp-qemu-vnc --transport sse --host 0.0.0.0 --port 9800  # bind to all interfaces
+```
+
+| Option | Default | Description |
+|--------|---------|-------------|
+| `--transport` | `stdio` | Transport protocol: `stdio`, `sse`, or `streamable-http` |
+| `--host` | `0.0.0.0` | Host to bind to (SSE and streamable-http only) |
+| `--port` | `9800` | Port to listen on (SSE and streamable-http only) |
 
 ## Usage
 
+These are MCP tools -- an AI agent calls them by name with JSON parameters. At least one of `vnc_host` or `qmp_socket` is required for `vm_connect`.
+
 ### Full QEMU mode (QMP + VNC + Serial + Guest Agent)
 
-```
-vm_connect(
-    qmp_socket="/tmp/qmp.sock",
-    vnc_host="localhost",
-    vnc_port=5910,
-    serial_socket="/tmp/serial.sock",
-    qga_socket="/tmp/qga.sock"
-)
+```json
+{
+  "tool": "vm_connect",
+  "arguments": {
+    "qmp_socket": "/tmp/qmp.sock",
+    "vnc_host": "localhost",
+    "vnc_port": 5910,
+    "serial_socket": "/tmp/serial.sock",
+    "qga_socket": "/tmp/qga.sock"
+  }
+}
 ```
 
 ### Remote QEMU via TCP (all channels over network)
 
-```
-vm_connect(
-    qmp_socket="10.0.0.1:4444",
-    vnc_host="10.0.0.1",
-    vnc_port=5910,
-    serial_socket="10.0.0.1:9000",
-    qga_socket="10.0.0.1:4445"
-)
-```
+All socket addresses (QMP, serial, QGA) accept both Unix socket paths (`/path/to/sock`) and TCP `host:port` strings:
 
-All socket addresses (QMP, serial, QGA) accept both Unix socket paths (`/path/to/sock`) and TCP `host:port` strings.
+```json
+{
+  "tool": "vm_connect",
+  "arguments": {
+    "qmp_socket": "10.0.0.1:4444",
+    "vnc_host": "10.0.0.1",
+    "vnc_port": 5910,
+    "serial_socket": "10.0.0.1:9000",
+    "qga_socket": "10.0.0.1:4445"
+  }
+}
+```
 
 ### VNC-only mode (any VNC server)
 
+Works as a generic VNC MCP server -- connect to any VNC server, not just QEMU. QMP/QGA/serial tools will be unavailable.
+
+```json
+{
+  "tool": "vm_connect",
+  "arguments": {
+    "vnc_host": "my-server.example.com",
+    "vnc_port": 5900,
+    "vnc_password": "optional"
+  }
+}
 ```
-vm_connect(
-    vnc_host="my-server.example.com",
-    vnc_port=5900,
-    vnc_password="optional"
-)
+
+### QMP-only mode (no VNC)
+
+QMP mouse input (`qmp_mouse_move`, `qmp_mouse_click`) and `qmp_screendump` work without VNC. VNC-based tools (screenshots, keyboard typing, clipboard) will be unavailable.
+
+```json
+{
+  "tool": "vm_connect",
+  "arguments": {
+    "qmp_socket": "/tmp/qmp.sock",
+    "qga_socket": "/tmp/qga.sock"
+  }
+}
 ```
 
 ## Available Tools (52 tools)
@@ -188,9 +236,36 @@ vm_connect(
 | `qmp_raw` | Execute any QMP command (including query-pci, query-block, etc.) |
 | `qmp_hmp_command` | Execute a human monitor command |
 
-## QEMU Flags for Guest Agent
+## QEMU Launch Flags
 
-To use guest agent tools, add these flags when launching QEMU:
+### QMP (VM control)
+
+```bash
+-chardev socket,path=/tmp/qmp.sock,server=on,wait=off,id=qmp0 \
+-mon chardev=qmp0,mode=control
+
+# TCP alternative (for remote access):
+-chardev socket,host=0.0.0.0,port=4444,server=on,wait=off,id=qmp0 \
+-mon chardev=qmp0,mode=control
+```
+
+### VNC (display)
+
+```bash
+-vnc :10                      # listens on port 5910 (5900 + N)
+-vnc :10,password=on          # with password authentication
+```
+
+### Serial Console
+
+```bash
+-serial unix:/tmp/serial.sock,server=on,wait=off
+
+# TCP alternative:
+-serial tcp:0.0.0.0:9000,server=on,wait=off
+```
+
+### Guest Agent
 
 ```bash
 # Local (Unix socket)
@@ -198,7 +273,7 @@ To use guest agent tools, add these flags when launching QEMU:
 -device virtio-serial-pci \
 -device virtserialport,chardev=qga0,name=org.qemu.guest_agent.0
 
-# Remote (TCP, for mcp-qemu-vnc on a different machine)
+# Remote (TCP)
 -chardev socket,host=0.0.0.0,port=4445,server=on,wait=off,id=qga0 \
 -device virtio-serial-pci \
 -device virtserialport,chardev=qga0,name=org.qemu.guest_agent.0
@@ -208,54 +283,94 @@ Inside the guest, install and start the guest agent:
 - **Linux**: `systemctl enable --now qemu-guest-agent`
 - **Windows**: Install via virtio-win drivers ISO, service starts automatically
 
+### Full Example
+
+```bash
+qemu-system-x86_64 \
+  -m 4G -smp 4 -enable-kvm \
+  -drive file=disk.qcow2,if=virtio \
+  -vnc :10 \
+  -chardev socket,path=/tmp/qmp.sock,server=on,wait=off,id=qmp0 \
+  -mon chardev=qmp0,mode=control \
+  -serial unix:/tmp/serial.sock,server=on,wait=off \
+  -chardev socket,path=/tmp/qga.sock,server=on,wait=off,id=qga0 \
+  -device virtio-serial-pci \
+  -device virtserialport,chardev=qga0,name=org.qemu.guest_agent.0
+```
+
+On ARM use `qemu-system-aarch64`, or your distro's wrapper like `/usr/libexec/qemu-kvm` on RHEL/Fedora.
+
 ## Typical Workflow
 
-```python
-# 1. Start QEMU with VNC, QMP, and guest agent:
-#    qemu-system-x86_64 ... -vnc :10 \
-#      -chardev socket,path=/tmp/qmp.sock,server=on,wait=off,id=qmp0 \
-#      -mon chardev=qmp0,mode=control \
-#      -chardev socket,path=/tmp/qga.sock,server=on,wait=off,id=qga0 \
-#      -device virtio-serial-pci \
-#      -device virtserialport,chardev=qga0,name=org.qemu.guest_agent.0
-#
-#    (use qemu-system-aarch64 on ARM, or your distro's wrapper like
-#     /usr/libexec/qemu-kvm on RHEL/Fedora)
+An AI agent calling these tools would follow a sequence like this:
 
-# 2. Connect (with guest agent)
-vm_connect(
-    qmp_socket="/tmp/qmp.sock",
-    vnc_host="localhost", vnc_port=5910,
-    qga_socket="/tmp/qga.sock"
-)
+**1. Connect to the VM**
 
-# 3. Watch the boot / install
-vnc_screenshot(session_id)
-vnc_wait_for_change(session_id, timeout=60)
+```json
+vm_connect {
+  "qmp_socket": "/tmp/qmp.sock",
+  "vnc_host": "localhost",
+  "vnc_port": 5910,
+  "qga_socket": "/tmp/qga.sock"
+}
+```
 
-# 4. Interact via VNC or QMP mouse
-vnc_click(session_id, x=500, y=400)           # via VNC
-qmp_mouse_click(session_id, x=500, y=400)     # via QMP (no VNC needed)
-vnc_type_text(session_id, "password")
-vm_send_key(session_id, keys=["ctrl", "alt", "delete"])
+Returns a `session_id` used for all subsequent tool calls.
 
-# 5. Once guest OS is booted, use guest agent
-guest_ping(session_id)
-guest_exec(session_id, command="whoami", guest_os="windows")
+**2. Observe the display**
 
-# 6. OS-aware diagnostics
-win_eventlog(session_id, log_name="System", level="Error")
-win_tpm_status(session_id)
-crash_check(session_id, guest_os="windows")
+```json
+vnc_screenshot { "session_id": "<id>" }
+vnc_wait_for_change { "session_id": "<id>", "timeout": 60 }
+```
 
-# 7. Snapshot before testing
-vm_snapshot_create(session_id, name="pre-hotplug")
+**3. Interact with the VM**
 
-# 8. Hotplug test
-vm_device_add(session_id, driver="virtio-blk-pci", bus="pcie_extra_root_port_0")
+```json
+vnc_click { "session_id": "<id>", "x": 500, "y": 400 }
+vnc_type_text { "session_id": "<id>", "text": "password123" }
+vnc_press_key { "session_id": "<id>", "key": "Enter" }
+vm_send_key { "session_id": "<id>", "keys": ["ctrl", "alt", "delete"] }
+```
 
-# 9. Restore if needed
-vm_snapshot_restore(session_id, name="pre-hotplug")
+QMP mouse input works without VNC (e.g. for headless setups with USB tablet):
+
+```json
+qmp_mouse_click { "session_id": "<id>", "x": 500, "y": 400 }
+```
+
+**4. Run commands inside the guest**
+
+```json
+guest_ping { "session_id": "<id>" }
+guest_exec { "session_id": "<id>", "command": "whoami", "guest_os": "windows" }
+guest_exec { "session_id": "<id>", "command": "uname -a", "guest_os": "linux" }
+guest_file_read { "session_id": "<id>", "guest_path": "/etc/os-release" }
+```
+
+**5. OS-aware diagnostics**
+
+```json
+win_eventlog { "session_id": "<id>", "log_name": "System", "level": "Error" }
+win_tpm_status { "session_id": "<id>" }
+linux_dmesg { "session_id": "<id>", "lines": 30, "level": "err" }
+linux_journal { "session_id": "<id>", "unit": "sshd", "lines": 20 }
+crash_check { "session_id": "<id>", "guest_os": "windows" }
+```
+
+**6. Snapshot and hotplug testing**
+
+```json
+vm_snapshot_create { "session_id": "<id>", "name": "pre-hotplug" }
+vm_device_add { "session_id": "<id>", "driver": "virtio-blk-pci", "bus": "pcie_extra_root_port_0" }
+crash_check { "session_id": "<id>", "guest_os": "linux" }
+vm_snapshot_restore { "session_id": "<id>", "name": "pre-hotplug" }
+```
+
+**7. Disconnect**
+
+```json
+vm_disconnect { "session_id": "<id>" }
 ```
 
 ## Dependencies
@@ -267,6 +382,8 @@ vm_snapshot_restore(session_id, name="pre-hotplug")
 | [asyncvnc2](https://pypi.org/project/asyncvnc2/) | Async VNC client |
 | [Pillow](https://python-pillow.org/) | Screenshot handling |
 | [numpy](https://numpy.org/) | Framebuffer processing |
+| [click](https://click.palletsprojects.com/) | CLI options |
+| [loguru](https://github.com/Delgan/loguru) | Logging (writes to `~/.mcp_qemu_vnc/log.log`) |
 
 ## Development
 
